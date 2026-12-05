@@ -59,6 +59,8 @@ if (( uninstall )); then
   else
     say "remove $CODE and ~/.cache/otty-session-browser (no view uses them any more)"
     (( dry )) || rm -rf "$CODE" "$HOME/.cache/otty-session-browser"
+    [[ -f $HOME/.local/share/otty-session-browser/tags.json ]] && \
+      echo "Tags kept in ~/.local/share/otty-session-browser/tags.json (delete it to drop them)."
   fi
   reload; exit 0
 fi
@@ -85,7 +87,7 @@ fi
 reload
 if (( ! dry )); then
   CH_DAYS="$DAYS" python3 -I "$CODE/sessions.py" list --all | wc -l | xargs printf 'Indexed: %s sessions listed. '
-  echo "Open the Details panel (⌘⇧R) → \"$TITLE\" tab. (Updating? Restart Otty: open panels keep the old script.)"
+  echo "Open the Details panel (⌘⇧R) → \"$TITLE\" tab. (Updating? Press Ctrl+C in each open panel to load the new script.)"
   echo "To open sessions in a normal terminal by double-click, leave this running in a terminal tab:"
   echo "  ~/.config/otty/views/claude-history/claude-history${UILANG:+ --lang $UILANG} --wait"
 else
