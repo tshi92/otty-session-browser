@@ -5,13 +5,19 @@
 #   claude-history [--lang en|zh] --wait      run in an ORDINARY terminal: sessions picked in the
 #                                             panel open in that terminal
 #
-#   DIR    list sessions launched in DIR or below (default: $PWD); ctrl-a toggles all projects
+#   DIR    list sessions launched in or working in DIR (default: $PWD); ctrl-a toggles all projects
 #   DAYS   only sessions active in the last N days (same as --days)
 #   --lang UI language; default: $CH_LANG, else zh if LANG/AppleLanguages[0] is Chinese, else en
+#
+# Typing searches titles, project paths, tags and every prompt you wrote (all words must appear, any
+# case); the preview then shows the matching prompts. "#tag" lists sessions with that tag across all
+# folders ("#" alone: every tagged session). Sessions live in an Otty pane are marked as running.
 #
 # Keys:  enter / double-click
 #                 already open in a pane -> focus it; else a waiting terminal -> open it there;
 #                 else copy "cd <dir> && claude --resume <id>" to the clipboard
+#        ctrl-t  tag page for the session: Tab toggles the tag under the cursor, a typed name + Enter
+#                creates/adds it, ctrl-e recolours a tag, Enter on an empty input (or Esc) goes back
 #        ctrl-o  resume the session right here (returns to the list when claude exits)
 #        ctrl-y  copy the session id
 #        ctrl-a  toggle this folder / all projects
@@ -106,7 +112,11 @@ detect_lang() {
 set_strings() {
   if [[ $CH_LANG == zh ]]; then
     export CH_P_LOCAL='本目录> ' CH_P_ALL='全部> '
-    S_HEADER=$'⏎/双击 打开  ^O 在此恢复  ^Y 复制ID\n^A 本目录/全部  ^R 刷新'
+    S_HEADER=$'⏎/双击 打开  ^T 标签  ^Y ID\n^O 在此恢复  ^A 全部  ^R 刷新'
+    S_TAG_PROMPT='标签> '
+    S_TAG_HELP=$'Tab 勾选/取消 · ^E 改颜色\n输入名字 ⏎ 新建 · 空着 ⏎ 返回'
+    S_COLOR_PROMPT='颜色> '
+    S_COLOR_HELP='⏎ 选定 · Esc 返回'
     S_DAYS="近 %s 天  "
     S_COPIED='✓ 已复制恢复命令，到终端 ⌘V 回车即可'
     S_COPIED_ID='✓ 已复制会话 ID'
@@ -120,7 +130,11 @@ set_strings() {
     S_WAIT_PANEL='请在普通终端标签里运行 --wait，不是在边栏里。'
   else
     export CH_P_LOCAL='Here> ' CH_P_ALL='All> '
-    S_HEADER=$'⏎/dbl-click open  ^O resume here  ^Y copy id\n^A here/all  ^R refresh'
+    S_HEADER=$'⏎/dbl-click open  ^T tags  ^Y id\n^O here  ^A all  ^R refresh'
+    S_TAG_PROMPT='Tags> '
+    S_TAG_HELP=$'Tab toggle · ^E colour\nname ⏎ create · empty ⏎ back'
+    S_COLOR_PROMPT='Colour> '
+    S_COLOR_HELP='⏎ pick · Esc back'
     S_DAYS="last %sd  "
     S_COPIED='✓ Resume command copied — paste it in a terminal (⌘V, Enter)'
     S_COPIED_ID='✓ Session id copied'
@@ -137,8 +151,44 @@ set_strings() {
 
 # Internal subcommands invoked from fzf bindings (CH_* is inherited from the parent).
 case "$1" in
-  __list)   # list for the mode shown in fzf's prompt
+  __list)   # list for the mode shown in fzf's prompt (FZF_QUERY filters it); running sessions marked
+    CH_LIVE="$("$OTTY" --timeout 1000 pane list --json 2>/dev/null | py live | cut -f1 | tr '\n' ' ')"
+    export CH_LIVE
     if [[ $FZF_PROMPT == "$CH_P_ALL" ]]; then py list --all; else py list "$CH_DIR"; fi
+    exit 0 ;;
+  __tag)    # __tag ID — tag page inside the panel. Every action is saved at once, so the page stays
+            # open until Enter on an empty input (or Esc) goes back to the list.
+    set_strings
+    title="$(py preview "$2" | head -1)"
+    relist="reload-sync(python3 -I '$HERE/sessions.py' tags-list '$2')"
+    py tags-list "$2" | fzf --ansi --no-sort --layout=reverse --info=hidden \
+      --delimiter=$'\t' --with-nth=2 --prompt="$S_TAG_PROMPT" \
+      --header="$title"$'\n'"$S_TAG_HELP" --header-first \
+      --bind="enter:transform:'$SELF' __tagenter '$2' {q}" \
+      --bind="tab:transform:'$SELF' __tagtab '$2' {1}" \
+      --bind="ctrl-e:execute('$SELF' __tagcolor {1})+$relist" \
+      --bind='esc:abort' >/dev/null
+    exit 0 ;;
+  __tagenter) # __tagenter ID QUERY — Enter on the tag page: empty input → back; else add those tags
+    if [[ -z ${3//[[:space:]]/} ]]; then echo accept; exit 0; fi
+    read -ra words <<<"$3"
+    py tags-add "$2" "${words[@]}"
+    # The new tag is listed first (newest first): land on it so ^E can recolour it right away.
+    echo "clear-query+reload-sync(python3 -I '$HERE/sessions.py' tags-list '$2')+first"
+    exit 0 ;;
+  __tagtab) # __tagtab ID TAG — Tab on the tag page: toggle TAG and keep the cursor on it
+    [[ -z $3 ]] && exit 0
+    py tags-toggle "$2" "$3"
+    n="$(py tags-list "$2" | awk -F'\t' -v t="$3" '$1 == t { print NR; exit }')"
+    echo "reload-sync(python3 -I '$HERE/sessions.py' tags-list '$2')${n:++pos($n)}"
+    exit 0 ;;
+  __tagcolor) # __tagcolor TAG — colour picker for one tag
+    set_strings
+    [[ -z $2 ]] && exit 0
+    pick="$(py tags-colors "$2" | fzf --ansi --no-sort --layout=reverse --info=hidden \
+              --delimiter=$'\t' --with-nth=2 --prompt="$S_COLOR_PROMPT" \
+              --header="#$2"$'\n'"$S_COLOR_HELP" --header-first --bind='esc:abort')"
+    [[ -n $pick ]] && py tags-setcolor "$2" "${pick%%$'\t'*}"
     exit 0 ;;
   __copy)   # __copy CWD ID
     printf 'cd %s && claude --resume %s' "$(squote "$2")" "$3" | pbcopy
@@ -164,6 +214,7 @@ case "$1" in
     exit 0 ;;
 esac
 
+ORIG_ARGS=("$@")
 waiting="" dir="" days="${CH_DAYS:-}" lang="${CH_LANG:-}"
 while (( $# )); do
   case "$1" in
@@ -186,21 +237,27 @@ prompt="$CH_P_LOCAL"
 header="$S_HEADER"
 [[ -n $CH_DAYS && $CH_DAYS != 0 ]] && header="$(printf "$S_DAYS" "$CH_DAYS")$S_HEADER"
 
-while true; do
-  FZF_PROMPT="$prompt" "$SELF" __list | fzf \
-    --ansi --no-sort --layout=reverse --info=inline-right \
-    --delimiter=$'\t' --with-nth=3 \
-    --prompt="$prompt" --header="$header" --header-first \
-    --preview="python3 -I '$HERE/sessions.py' preview {1}" \
-    --preview-window='down,55%,wrap,border-top' \
-    --bind="enter:transform-header:'$SELF' __open {2} {1}" \
-    --bind="double-click:transform-header:'$SELF' __open {2} {1}" \
-    --bind="ctrl-y:transform-header:'$SELF' __copyid {1}" \
-    --bind="ctrl-o:execute('$SELF' __resume {2} {1})+reload('$SELF' __list)" \
-    --bind="ctrl-r:reload('$SELF' __list)+change-header:$header" \
-    --bind="ctrl-a:transform:[[ \$FZF_PROMPT == \"\$CH_P_ALL\" ]] && echo \"change-prompt(\$CH_P_LOCAL)+reload('$SELF' __list)\" || echo \"change-prompt(\$CH_P_ALL)+reload('$SELF' __list)\"" \
-    --bind="focus:change-header:$header" \
-    --bind='esc:clear-query'
-  # fzf exits on ctrl-c / ctrl-d; keep the panel alive and restart it.
-  sleep 0.3
-done
+# fzf leaves its full screen while ctrl-t / ctrl-o run, which shows the panel's normal screen for a
+# moment — blank it so that moment doesn't flash the launch command line.
+printf '\033[H\033[2J\033[3J'
+# --disabled + change:reload: the query is matched by sessions.py (titles, tags, prompt texts), not fzf.
+FZF_PROMPT="$prompt" "$SELF" __list | fzf \
+  --ansi --no-sort --disabled --layout=reverse --info=inline-right \
+  --delimiter=$'\t' --with-nth=3 \
+  --prompt="$prompt" --header="$header" --header-first \
+  --preview="python3 -I '$HERE/sessions.py' preview {1} {q}" \
+  --preview-window='down,55%,wrap,border-top' \
+  --bind="change:reload('$SELF' __list)" \
+  --bind="enter:transform-header:'$SELF' __open {2} {1}" \
+  --bind="double-click:transform-header:'$SELF' __open {2} {1}" \
+  --bind="ctrl-y:transform-header:'$SELF' __copyid {1}" \
+  --bind="ctrl-t:execute('$SELF' __tag {1})+reload('$SELF' __list)+refresh-preview" \
+  --bind="ctrl-o:execute('$SELF' __resume {2} {1})+reload('$SELF' __list)" \
+  --bind="ctrl-r:reload('$SELF' __list)+change-header:$header" \
+  --bind="ctrl-a:transform:[[ \$FZF_PROMPT == \"\$CH_P_ALL\" ]] && echo \"change-prompt(\$CH_P_LOCAL)+reload('$SELF' __list)\" || echo \"change-prompt(\$CH_P_ALL)+reload('$SELF' __list)\"" \
+  --bind="focus:change-header:$header" \
+  --bind='esc:clear-query'
+# fzf exits on ctrl-c / ctrl-d. Keep the panel alive by restarting from the file on disk, so an
+# updated script takes effect after ctrl-c instead of only after Otty restarts.
+sleep 0.3
+exec "$SELF" "${ORIG_ARGS[@]}"

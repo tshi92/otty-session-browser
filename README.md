@@ -1,19 +1,21 @@
 # otty-session-browser
 
-A Claude Code plugin that adds a **Claude** tab to the [Otty](https://otty.sh) terminal's Details panel (`⌘⇧R`). The tab lists your past Claude Code sessions with fzf, shows a preview of each, and opens the one you double-click in a terminal tab that you left waiting.
+A Claude Code plugin that adds a **Claude** tab to the [Otty](https://otty.sh) terminal's Details panel (`⌘⇧R`). The tab lists your past Claude Code sessions with fzf, shows a preview of each, and opens the one you double-click in a terminal tab that you left waiting. You can search everything you wrote in a session and tag sessions across folders.
 
 Otty's left sidebar can only hold tabs, so the session list goes in the Details panel instead.
 
 ```
-  ⏎/dbl-click open  ^O resume here  ^Y copy id
-  ^A here/all  ^R refresh
+  ⏎/dbl-click open  ^T tags  ^Y id
+  ^O here  ^A all  ^R refresh
 Here>                                         11/11
 ───────────────────────────────────────────────────
-▌ 1m ago   Fix flaky upload test (18)
-▌ 3h ago   Refactor auth middleware (7)
+▌ running  Fix flaky upload test app (18) #ci
+▌ 3h ago   Refactor auth middleware app (7)
 ───────────────────────────────────────────────────
 Fix flaky upload test
+Tags  #ci
 Dir   ~/Git/app  main
+Proj  ~/Git/app
 Time  2026-11-18 15:57 → 1m ago   Prompts 18
 ▍ First prompt
 …
@@ -60,14 +62,36 @@ Then double-click a session (or press `⏎`) in the panel:
 
 When Claude exits, the tab waits again. For several sessions at once, leave several tabs waiting. The panel hands over a session id only, never a command. Sessions start with your default Claude Code permission mode.
 
+## Find a session
+
+- **Projects.** A session belongs to the folders it actually worked in (files it read or edited, folders it `cd`'d into), mapped to their git repo or to a folder under Downloads, Desktop, Documents, iCloud Drive or `~`. So a session started from `~` still shows up in the panel of the repo it worked on. Each row ends with that folder's name in grey. Resuming still uses the folder the session was started in, which is where `claude --resume` expects it.
+- **Search.** Typing matches titles, project paths, tags and every prompt you wrote in the session (all words must appear, case-insensitive). The preview then lists the matching prompts. Claude's replies aren't searched.
+- **Running.** Sessions open in an Otty pane show `running` instead of their age.
+
+## Tags
+
+Select a session and press `^T` to open its tag page:
+
+| Key | Action |
+|---|---|
+| type a name, `⏎` | create the tag (or add an existing one) and stay on the page; several names at once are fine |
+| `Tab` | add or remove the tag under the cursor |
+| `^E` | pick a colour for the tag under the cursor |
+| `⏎` on an empty input, or `Esc` | back to the list |
+
+Changes are saved at once. A tagged session's title is drawn in the colour of its first tag, and its tags follow the row as `#name`. In the search, `#name` (or the first letters of it) lists the sessions with that tag across all folders, and `#` alone lists every tagged session.
+
+Tags are stored in `~/.local/share/otty-session-browser/tags.json`, apart from the code and the cache, so reinstalling or uninstalling keeps them. Colours can be set there too: `"colors": {"ci": "blue"}`, by name (red, orange, yellow, green, teal, cyan, blue, navy, purple, magenta, pink, brown, gray) or as a 0–255 colour number.
+
 ## Keys
 
 Click the panel first so it has focus. `^` means Control.
 
 | Key | Action |
 |---|---|
-| type | fuzzy filter |
+| type | search titles, tags and prompts; `#tag` filters by tag |
 | double-click / `⏎` | open in a waiting terminal (see above) |
+| `^T` | tag the session (see above) |
 | `^O` | resume inside the panel |
 | `^Y` | copy the session id |
 | `^A` | switch between this folder and all projects |
@@ -80,7 +104,7 @@ claude plugin marketplace update otty-session-browser
 claude plugin update otty-session-browser@otty-session-browser
 ```
 
-Then, in a new session, ask Claude to *"update my Otty session panel"* (it re-runs the installer) and restart Otty.
+Then, in a new session, ask Claude to *"update my Otty session panel"* (it re-runs the installer) and press `^C` once in each open panel to load the new script. Otty runs one panel process per folder, so each one needs it; restarting Otty also works.
 
 ## Language
 
@@ -89,6 +113,16 @@ Then, in a new session, ask Claude to *"update my Otty session panel"* (it re-ru
 - `CH_LANG=en|zh` in the environment also sets it.
 
 ## Changelog
+
+### 1.2.0
+
+- Sessions are listed under the projects they worked in, not only the folder they were started from.
+- Search covers every prompt in a session, and the preview shows the matching ones.
+- Tags: `^T` tags a session, `^E` colours a tag, `#tag` finds tagged sessions across folders.
+- Sessions running in an Otty pane are marked.
+- `^C` in a panel reloads it with the installed script, so updates no longer need an Otty restart.
+- Fixed: running `^T` or `^O` briefly showed the panel's launch command.
+- Fixed: an index cache that couldn't be written (for example a read-only folder) emptied the list.
 
 ### 1.1.0
 
